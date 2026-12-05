@@ -98,9 +98,10 @@ class VoteScraper:
         except ImportError:
             return None, "cloudscraper not installed (pip install cloudscraper)"
         try:
-            response = cloudscraper.create_scraper().get(url, timeout=20)
+            with cloudscraper.create_scraper() as scraper:
+                response = scraper.get(url, timeout=20)
+                if response.status_code != 200:
+                    return None, f"HTTP {response.status_code}"
+                return response.text, ""
         except Exception as exc:
             return None, f"{type(exc).__name__}: {exc}"
-        if response.status_code != 200:
-            return None, f"HTTP {response.status_code}"
-        return response.text, ""
