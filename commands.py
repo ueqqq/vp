@@ -379,7 +379,7 @@ class VotePartyCog(commands.Cog):
         )
         
         # Consecutive failures
-        consecutive = stats["consecutive_failures"]
+        consecutive = self.bot.scraper.consecutive_failures
         if any(v > 0 for v in consecutive.values()):
             failures = [f"**{name}:** {count}" for name, count in consecutive.items() if count > 0]
             embed.add_field(
@@ -388,26 +388,12 @@ class VotePartyCog(commands.Cog):
                 inline=False,
             )
         
-        # Browser fallback status
-        playwright_status = "✅ Active" if stats["browser_available"] else "❌ Not available"
+        # Playwright status
+        playwright_status = "✅ Active" if self.bot.scraper.browser else "❌ Not available"
         embed.add_field(
-            name="🌐 Browser Fallback",
+            name="🌐 Playwright Browser",
             value=playwright_status,
             inline=True,
-        )
-
-        # Freshness and uptime help distinguish live counts from cached values.
-        health_details = []
-        for name, health in stats["site_health"].items():
-            last_success = health["last_success"]
-            last_success_text = last_success[:19].replace("T", " ") if last_success else "Never"
-            health_details.append(
-                f"**{name}:** {health['uptime']:.1f}% uptime · last success {last_success_text}"
-            )
-        embed.add_field(
-            name="🩺 Site Health",
-            value="\n".join(health_details) or "No data yet",
-            inline=False,
         )
         
         # Current bot state
@@ -419,7 +405,7 @@ class VotePartyCog(commands.Cog):
             inline=False,
         )
         
-        embed.set_footer(text="🌐 = browser fallback used | Cached counts may be stale")
+        embed.set_footer(text="🌐 = Playwright fallback used | Higher success rates = more reliable")
         
         await interaction.followup.send(embed=embed, ephemeral=True)
 
