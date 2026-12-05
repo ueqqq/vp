@@ -188,9 +188,11 @@ class Music(commands.Cog):
                 log.debug("music event loop closed before track cleanup")
 
         try:
-            source = discord.FFmpegPCMAudio(
+            source = discord.FFmpegOpusAudio(
                 track.url,
                 executable=self.ffmpeg_executable(),
+                bitrate=128,
+                codec="libopus",
                 before_options=self.ffmpeg_before_options(track.http_headers),
                 options=FFMPEG_OPTS["options"],
             )
@@ -280,9 +282,11 @@ class Music(commands.Cog):
                 log.info("audio test ended in guild %s", interaction.guild_id)
 
         try:
-            source = discord.FFmpegPCMAudio(
+            source = discord.FFmpegOpusAudio(
                 "sine=frequency=880:duration=5",
                 executable=self.ffmpeg_executable(),
+                bitrate=96,
+                codec="libopus",
                 before_options="-f lavfi -hide_banner -loglevel quiet",
                 options="-vn",
             )
