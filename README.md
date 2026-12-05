@@ -13,8 +13,8 @@ python bot.py
 In the Discord developer portal enable the **Server Members Intent** (Castro does not request the
 privileged Message Content Intent; Discord provides content only for direct mentions). Invite with
 the `bot` and `applications.commands` scopes and
-the permissions: Create Events (for `/event create`), Manage Roles, Manage Channels, Send Messages,
-Embed Links, Read Message History.
+the permissions: Create Events (for `/event create`), Connect and Speak (for `/play`), Manage Roles,
+Manage Channels, Send Messages, Embed Links, Read Message History.
 Put the bot's role **above** the Citizen / Ally / VP roles.
 
 ## First-time setup (all inside Discord)
@@ -104,9 +104,9 @@ Turn on **Daily Cuban word** to post a *palabra del día* with the quote. The sl
 Cuban usage; regional use varies, so have a Cuban member review anything you add.
 
 ## Music
-`/play` uses `yt-dlp`, Discord's voice dependencies (including `davey`), and FFmpeg installed on the
-host and available on `PATH`. Streaming from YouTube may break their terms of service and music bots
-tend to be shut down, so use it with that in mind.
+`/play` requires `discord.py[voice]>=2.7.1` for current Discord voice protocol support, plus `yt-dlp`,
+`davey`, and FFmpeg installed on the host and available on `PATH`. Streaming from YouTube may break
+their terms of service and music bots tend to be shut down, so use it with that in mind.
 
 ## Government and diplomacy
 * **Decrees** are numbered, posted to the decrees channel, and can be repealed (the original post is

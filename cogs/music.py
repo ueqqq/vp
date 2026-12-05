@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import shlex
 import shutil
 from collections import deque
 from dataclasses import dataclass, field
@@ -37,7 +38,7 @@ YTDL_OPTS = {
 }
 
 FFMPEG_OPTS = {
-    "before_options": "-reconnect 1 -reconnect_streamed 1 -reconnect_delay_max 5",
+    "before_options": "-hide_banner -loglevel quiet -reconnect 1 -reconnect_streamed 1 -reconnect_delay_max 5",
     "options": "-vn",
 }
 
@@ -48,6 +49,7 @@ class Track:
     url: str
     webpage_url: str
     duration: int | None
+    http_headers: dict[str, str]
     requester: discord.Member
 
 
@@ -81,6 +83,20 @@ class Music(commands.Cog):
     def ffmpeg_executable() -> str | None:
         return shutil.which("ffmpeg")
 
+    @staticmethod
+    def ffmpeg_before_options(headers: dict[str, str]) -> str:
+        safe_headers = []
+        for key, value in headers.items():
+            if not isinstance(key, str) or not isinstance(value, str):
+                continue
+            if not key or any(char in key + value for char in "\r\n\x00"):
+                continue
+            safe_headers.append(f"{key}: {value}\r\n")
+        options = FFMPEG_OPTS["before_options"]
+        if safe_headers:
+            options += " -headers " + shlex.quote("".join(safe_headers))
+        return options
+
     async def notify_playback_error(self, player: GuildPlayer, message: str) -> None:
         if player.text_channel is None:
             log.error("cannot report playback error: no text channel is available")
@@ -94,8 +110,23 @@ class Music(commands.Cog):
         if not interaction.user.voice or not interaction.user.voice.channel:
             await reply(interaction, embed=error("Not in voice", "Join a voice channel first, then try again."))
             return None
+        guild = interaction.guild
+        if guild is None or guild.me is None:
+            await reply(interaction, "❌ I couldn't verify my voice permissions in this server.")
+            return None
         player = self.get_player(interaction.guild_id)
         channel = interaction.user.voice.channel
+        permissions = channel.permissions_for(guild.me)
+        if not permissions.connect:
+            await reply(interaction, "❌ I need the **Connect** permission in this voice channel.")
+            return None
+        if not permissions.speak:
+            await reply(
+                interaction,
+                "❌ I can join, but I can't speak in this voice channel. Give Castro the **Speak** "
+                "permission in this channel's permissions and try again.",
+            )
+            return None
         if player.voice and player.voice.is_connected():
             if player.voice.channel.id != channel.id:
                 await player.voice.move_to(channel)
@@ -118,12 +149,16 @@ class Music(commands.Cog):
             for e in entries[:15]:  # safety limit for playlists
                 if not e:
                     continue
+                headers = e.get("http_headers") or {}
+                if not isinstance(headers, dict):
+                    headers = {}
                 tracks.append(
                     Track(
                         title=e.get("title") or "Unknown",
                         url=e.get("url") or e.get("webpage_url"),
                         webpage_url=e.get("webpage_url") or e.get("url") or query,
                         duration=e.get("duration"),
+                        http_headers=headers,
                         requester=None,  # filled later
                     )
                 )
@@ -156,7 +191,8 @@ class Music(commands.Cog):
             source = discord.FFmpegPCMAudio(
                 track.url,
                 executable=self.ffmpeg_executable(),
-                **FFMPEG_OPTS,
+                before_options=self.ffmpeg_before_options(track.http_headers),
+                options=FFMPEG_OPTS["options"],
             )
             player.voice.play(source, after=after_play)
         except (discord.DiscordException, OSError, RuntimeError):
@@ -173,7 +209,7 @@ class Music(commands.Cog):
     async def track_finished(self, guild_id: int, playback_error: Exception | None) -> None:
         player = self.get_player(guild_id)
         if playback_error is not None:
-            log.error("audio stream failed: %s", playback_error)
+            log.error("audio stream failed (%s)", type(playback_error).__name__)
             await self.notify_playback_error(
                 player,
                 "The audio stream failed, so I skipped this track. Check the bot logs for details.",

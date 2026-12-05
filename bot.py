@@ -69,7 +69,12 @@ class CastroBot(commands.Bot):
         return len(await self.tree.sync())
 
     async def on_ready(self) -> None:
-        log.info("logged in as %s in %s server(s)", self.user, len(self.guilds))
+        log.info(
+            "logged in as %s in %s server(s) using discord.py %s",
+            self.user,
+            len(self.guilds),
+            discord.__version__,
+        )
 
     async def on_tree_error(self, interaction: discord.Interaction, error: app_commands.AppCommandError) -> None:
         if isinstance(error, ModuleDisabled):
