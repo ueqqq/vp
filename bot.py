@@ -18,7 +18,7 @@ from core.ui import ModuleDisabled, reply
 log = logging.getLogger("castro")
 
 EXTENSIONS = ["cogs.votes", "cogs.hub", "cogs.applications", "cogs.support", "cogs.nation",
-              "cogs.citizens", "cogs.government", "cogs.events", "cogs.diplomacy", "cogs.quotes", "cogs.fun",
+              "cogs.citizens", "cogs.government", "cogs.events", "cogs.ollama", "cogs.diplomacy", "cogs.quotes", "cogs.fun",
               "cogs.music", "cogs.cuba", "cogs.status", "cogs.admin"]
 
 
@@ -26,7 +26,7 @@ class CastroBot(commands.Bot):
     def __init__(self):
         intents = discord.Intents.default()
         intents.members = True  # welcome messages + granting roles. Enable "Server Members Intent" in the dev portal.
-        # message_content is deliberately NOT requested: everything here is slash commands and buttons.
+        # Message content is not requested; Discord exposes content on messages that directly mention the bot.
         super().__init__(command_prefix=commands.when_mentioned, intents=intents, help_command=None,
                          activity=discord.Activity(type=discord.ActivityType.watching,
                                                    name=f"over {cfg.NATION_NAME} {cfg.NATION_FLAG}"))

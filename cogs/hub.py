@@ -28,6 +28,7 @@ HELP_PAGES = {
         "`/myvotes` · see your vote claims\n"
         "`/leaderboard` · top vote claimers\n"
         "`/event upcoming` · browse events and RSVP\n"
+        "Mention Castro with a question · ask the server admin to enable AI replies\n"
         "`/quote today` · today's quote\n"
         "`/cuba` · facts, slang, food, music, and daily word\n"
         "`/funfact` · a quick fact\n"

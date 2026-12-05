@@ -29,6 +29,12 @@ NATION_FLAG = "🇨🇺"
 TOKEN = os.getenv("DISCORD_BOT_TOKEN", "")
 GUILD_ID = _int("GUILD_ID", 0)  # optional: sync commands to one server instantly (dev)
 DATA_DIR = Path(os.getenv("DATA_DIR", "data"))
+OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "").strip().rstrip("/")
+OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "qwen2.5:7b").strip() or "qwen2.5:7b"
+OLLAMA_API_KEY = os.getenv("OLLAMA_API_KEY", "").strip()
+OLLAMA_BASIC_AUTH_USERNAME = os.getenv("OLLAMA_BASIC_AUTH_USERNAME", "").strip()
+OLLAMA_BASIC_AUTH_PASSWORD = os.getenv("OLLAMA_BASIC_AUTH_PASSWORD", "")
+OLLAMA_TIMEOUT_SECONDS = min(_int("OLLAMA_TIMEOUT_SECONDS", 90, 10), 180)
 
 # ── Vote party ────────────────────────────────────────────────────────────────
 VOTE_GOAL = _int("VOTE_GOAL", 250, 1)

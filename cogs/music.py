@@ -1,6 +1,6 @@
 """Simple music player (Musico-style basics).
 
-Requires: ffmpeg on the host + `yt-dlp` and `PyNaCl` in requirements.
+Requires: `yt-dlp`, Discord voice dependencies, and bundled or host FFmpeg.
 Works for YouTube / many direct links. Queue is per-guild.
 """
 
@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import shutil
 from collections import deque
 from dataclasses import dataclass, field
 from typing import Deque
@@ -25,6 +26,11 @@ try:
     import yt_dlp
 except ImportError:  # pragma: no cover
     yt_dlp = None
+
+try:
+    import imageio_ffmpeg
+except ImportError:  # pragma: no cover
+    imageio_ffmpeg = None
 
 YTDL_OPTS = {
     "format": "bestaudio/best",
@@ -56,6 +62,7 @@ class GuildPlayer:
     queue: Deque[Track] = field(default_factory=deque)
     current: Track | None = None
     playing: bool = False
+    text_channel: discord.abc.Messageable | None = None
 
 
 class Music(commands.Cog):
@@ -74,6 +81,26 @@ class Music(commands.Cog):
         if guild_id not in self.players:
             self.players[guild_id] = GuildPlayer()
         return self.players[guild_id]
+
+    @staticmethod
+    def ffmpeg_executable() -> str | None:
+        if imageio_ffmpeg is not None:
+            try:
+                executable = imageio_ffmpeg.get_ffmpeg_exe()
+                if executable:
+                    return executable
+            except (OSError, RuntimeError):
+                log.exception("could not locate bundled FFmpeg")
+        return shutil.which("ffmpeg")
+
+    async def notify_playback_error(self, player: GuildPlayer, message: str) -> None:
+        if player.text_channel is None:
+            log.error("cannot report playback error: no text channel is available")
+            return
+        try:
+            await player.text_channel.send(embed=error("Playback failed", message))
+        except discord.HTTPException:
+            log.exception("could not send playback error message")
 
     async def ensure_voice(self, interaction: discord.Interaction) -> discord.VoiceClient | None:
         if not interaction.user.voice or not interaction.user.voice.channel:
@@ -132,19 +159,38 @@ class Music(commands.Cog):
         player.playing = True
 
         def after_play(err):
-            if err:
-                log.error("player error: %s", err)
             try:
-                asyncio.run_coroutine_threadsafe(self.play_next(guild_id), self.bot.loop)
+                asyncio.run_coroutine_threadsafe(self.track_finished(guild_id, err), self.bot.loop)
             except RuntimeError:
-                pass  # event loop already closed on shutdown
+                log.debug("music event loop closed before track cleanup")
 
         try:
-            source = discord.FFmpegPCMAudio(track.url, **FFMPEG_OPTS)
+            source = discord.FFmpegPCMAudio(
+                track.url,
+                executable=self.ffmpeg_executable(),
+                **FFMPEG_OPTS,
+            )
             player.voice.play(source, after=after_play)
-        except Exception:
-            log.exception("failed to start track")
+        except (discord.DiscordException, OSError, RuntimeError):
+            log.exception("failed to start track: %s", track.title)
+            player.current = None
+            player.playing = False
+            await self.notify_playback_error(
+                player,
+                "I found the song but couldn't start its audio. Check the FFmpeg and yt-dlp "
+                "installation in the bot logs; I'll try the next queued track.",
+            )
             await self.play_next(guild_id)
+
+    async def track_finished(self, guild_id: int, playback_error: Exception | None) -> None:
+        player = self.get_player(guild_id)
+        if playback_error is not None:
+            log.error("audio stream failed: %s", playback_error)
+            await self.notify_playback_error(
+                player,
+                "The audio stream failed, so I skipped this track. Check the bot logs for details.",
+            )
+        await self.play_next(guild_id)
 
     # ── slash commands ────────────────────────────────────────────────────────
     @app_commands.command(name="play", description="Play a song or add it to the queue")
@@ -152,6 +198,12 @@ class Music(commands.Cog):
     async def play(self, interaction: discord.Interaction, query: str):
         if yt_dlp is None:
             return await reply(interaction, "❌ Music is not available (yt-dlp missing).")
+        if self.ffmpeg_executable() is None:
+            return await reply(
+                interaction,
+                "❌ Audio playback is unavailable: FFmpeg was not found. Install the project "
+                "requirements (including `imageio-ffmpeg`) or install FFmpeg on the host.",
+            )
         # Defer FIRST: joining voice can take several seconds, and Discord drops the interaction after 3.
         await interaction.response.defer(ephemeral=True)
         voice = await self.ensure_voice(interaction)
@@ -165,6 +217,7 @@ class Music(commands.Cog):
             return await interaction.followup.send("❌ Nothing found.", ephemeral=True)
 
         player = self.get_player(interaction.guild_id)
+        player.text_channel = interaction.channel
         for t in tracks:
             t.requester = interaction.user
             player.queue.append(t)

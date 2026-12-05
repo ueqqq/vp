@@ -123,6 +123,8 @@ SETTINGS: list[Setting] = [
     _mod("module_music", "Music player", "Turn /play and friends on or off."),
     _mod("module_welcome", "Welcome messages", "Turn welcome messages on or off."),
     _mod("module_tickets", "Support tickets", "Turn ticket creation on or off."),
+    Setting("module_ai", "modules", "Ollama AI replies", "bool", False,
+            "Reply to direct Castro mentions using the configured Ollama model."),
     # status
     Setting("presence_enabled", "status", "Rotate bot status", "bool", True, "Cycle through the status lines below."),
     Setting("presence_lines", "status", "Status lines", "lines", DEFAULT_PRESENCE,

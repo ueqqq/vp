@@ -2,7 +2,7 @@
 
 A full nation bot, not just a vote tracker: citizen profiles and roster, decrees and citizen polls,
 a treaty register, applications, private support tickets, a nation directory, the vote-party tracker,
-a daily quote, native Discord events with RSVP, and EN/ES replies. Slash commands and buttons only.
+a daily quote, native Discord events with RSVP, optional Ollama-powered mention replies, and EN/ES replies.
 
 ## Run it
 ```bash
@@ -10,8 +10,9 @@ pip install -r requirements.txt
 cp .env.example .env        # put your bot token in it
 python bot.py
 ```
-In the Discord developer portal enable the **Server Members Intent** (and nothing else privileged;
-Castro does not read message content). Invite with the `bot` and `applications.commands` scopes and
+In the Discord developer portal enable the **Server Members Intent** (Castro does not request the
+privileged Message Content Intent; Discord provides content only for direct mentions). Invite with
+the `bot` and `applications.commands` scopes and
 the permissions: Create Events (for `/event create`), Manage Roles, Manage Channels, Send Messages,
 Embed Links, Read Message History.
 Put the bot's role **above** the Citizen / Ally / VP roles.
@@ -51,7 +52,7 @@ Changes apply immediately, and ✏️ marks anything you've customised. `/castro
 | 👋 Welcome & support | Welcome title and message, support panel text (templates with `{name}` `{mention}` `{nation}` `{flag}` `{server}`) |
 | 📜 Quotes & culture | Quote hour and timezone (e.g. `America/Havana`), optional daily Cuban word |
 | 🏛️ Government | Default poll length, citizens-only polls |
-| 🧩 Features on/off | Vote party, quotes, music, welcome, tickets |
+| 🧩 Features on/off | Vote party, quotes, music, welcome, tickets, Ollama AI replies |
 | 🎶 Bot status | Rotating status lines ("watching: over {nation} {flag}") |
 
 Templates are checked when you save them: an unknown placeholder is rejected with the list of valid ones,
@@ -61,6 +62,41 @@ Settings are stored per server in `data/settings.json`.
 Events use Discord's native RSVP system. Enter `start_at` in ISO-8601 with a timezone offset
 (for example, `YYYY-MM-DDTHH:MM-06:00`) or `Z` for UTC. Attendees can RSVP from Discord's event page.
 
+## Ollama AI mentions
+Castro runs on Wispbyte, so `http://localhost:11434` points to Wispbyte, not your PC. One way to connect
+them is an authenticated ngrok HTTPS tunnel. This keeps Ollama listening on your PC and does not require
+router port forwarding:
+
+1. Install ngrok on your PC, create an ngrok account, then add your account token locally:
+   `ngrok config add-authtoken YOUR_NGROK_AUTHTOKEN`. Do not send the token to anyone or commit it.
+2. Create a private file outside the bot repository, such as `%USERPROFILE%\ollama-policy.yml`, with a
+   long random password of 8–128 characters (use simple letters and numbers to avoid YAML quoting issues):
+   ```yaml
+   on_http_request:
+     - actions:
+         - type: basic-auth
+           config:
+             credentials:
+               - "castro:REPLACE_WITH_LONG_RANDOM_PASSWORD"
+             enforce: true
+   ```
+3. Keep Ollama running, then start the tunnel in PowerShell:
+   `ngrok http 11434 --traffic-policy-file "$env:USERPROFILE\ollama-policy.yml" --inspect=false`
+   Copy the `https://...` forwarding URL printed by ngrok. Keep this terminal and your PC running.
+4. In Wispbyte's environment settings, configure `OLLAMA_BASE_URL` to that URL (no `/api/chat`),
+   `OLLAMA_MODEL` to the exact local model tag (for example `qwen2.5:7b`), and
+   `OLLAMA_BASIC_AUTH_USERNAME=castro` plus `OLLAMA_BASIC_AUTH_PASSWORD` to the same policy password.
+   Leave `OLLAMA_API_KEY` empty; Castro supports either Basic Auth or Bearer auth, not both.
+5. Restart the bot and enable **Ollama AI replies** for the server in `/castro settings`.
+
+The URL may change when the tunnel restarts; if it does, update `OLLAMA_BASE_URL` in Wispbyte. Requests
+are relayed through ngrok, so use this only if you are comfortable with ngrok handling the traffic.
+`--inspect=false` disables ngrok's request inspection feature. Never expose Ollama's unauthenticated
+port directly to the public internet. Alternatively, use a private VPN or another authenticated HTTPS
+gateway and configure its supported authentication with the matching Castro variables.
+Members can then mention Castro with a question. Ordinary chat is ignored; prompts are limited and
+rate-limited, and no conversation history is stored or sent.
+
 ## Cuban culture
 `/cuba fact`, `slang`, `word`, `dish` and `music` serve bilingual (English/Español) content from
 `core/cuba.py`, which is plain data that's easy to extend. `/cuba slang asere` looks up a word, accents optional.
@@ -68,9 +104,10 @@ Turn on **Daily Cuban word** to post a *palabra del día* with the quote. The sl
 Cuban usage; regional use varies, so have a Cuban member review anything you add.
 
 ## Music
-`/play` needs **ffmpeg** installed on the host plus `yt-dlp` and the `discord.py[voice]` extra (in requirements),
-which installs Discord's voice dependencies. Streaming from
-YouTube may break their terms of service and music bots tend to be shut down, so use it with that in mind.
+`/play` uses `yt-dlp`, Discord's voice dependencies (including `davey`), and the bundled FFmpeg binary
+from `imageio-ffmpeg` (in requirements). If your host cannot run the bundled binary, install FFmpeg on
+the host. Streaming from YouTube may break their terms of service and music bots tend to be shut down,
+so use it with that in mind.
 
 ## Government and diplomacy
 * **Decrees** are numbered, posted to the decrees channel, and can be repealed (the original post is

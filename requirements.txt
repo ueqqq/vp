@@ -4,3 +4,5 @@ python-dotenv>=1.0.0
 cloudscraper>=1.2.71   # needed for Minecraft-Server-List (Cloudflare)
 tzdata                 # timezone data for QUOTE_TZ on hosts that lack it
 yt-dlp>=2024.8.0
+imageio-ffmpeg>=0.5.1
+davey>=0.1.0
