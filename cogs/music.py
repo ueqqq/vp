@@ -1,6 +1,6 @@
 """Simple music player (Musico-style basics).
 
-Requires: `yt-dlp`, Discord voice dependencies, and bundled or host FFmpeg.
+Requires: `yt-dlp`, Discord voice dependencies, and host FFmpeg.
 Works for YouTube / many direct links. Queue is per-guild.
 """
 
@@ -26,11 +26,6 @@ try:
     import yt_dlp
 except ImportError:  # pragma: no cover
     yt_dlp = None
-
-try:
-    import imageio_ffmpeg
-except ImportError:  # pragma: no cover
-    imageio_ffmpeg = None
 
 YTDL_OPTS = {
     "format": "bestaudio/best",
@@ -84,13 +79,6 @@ class Music(commands.Cog):
 
     @staticmethod
     def ffmpeg_executable() -> str | None:
-        if imageio_ffmpeg is not None:
-            try:
-                executable = imageio_ffmpeg.get_ffmpeg_exe()
-                if executable:
-                    return executable
-            except (OSError, RuntimeError):
-                log.exception("could not locate bundled FFmpeg")
         return shutil.which("ffmpeg")
 
     async def notify_playback_error(self, player: GuildPlayer, message: str) -> None:
@@ -202,7 +190,7 @@ class Music(commands.Cog):
             return await reply(
                 interaction,
                 "❌ Audio playback is unavailable: FFmpeg was not found. Install the project "
-                "requirements (including `imageio-ffmpeg`) or install FFmpeg on the host.",
+                "requirements and make sure FFmpeg is installed on the host and available on PATH.",
             )
         # Defer FIRST: joining voice can take several seconds, and Discord drops the interaction after 3.
         await interaction.response.defer(ephemeral=True)

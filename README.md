@@ -104,10 +104,9 @@ Turn on **Daily Cuban word** to post a *palabra del día* with the quote. The sl
 Cuban usage; regional use varies, so have a Cuban member review anything you add.
 
 ## Music
-`/play` uses `yt-dlp`, Discord's voice dependencies (including `davey`), and the bundled FFmpeg binary
-from `imageio-ffmpeg` (in requirements). If your host cannot run the bundled binary, install FFmpeg on
-the host. Streaming from YouTube may break their terms of service and music bots tend to be shut down,
-so use it with that in mind.
+`/play` uses `yt-dlp`, Discord's voice dependencies (including `davey`), and FFmpeg installed on the
+host and available on `PATH`. Streaming from YouTube may break their terms of service and music bots
+tend to be shut down, so use it with that in mind.
 
 ## Government and diplomacy
 * **Decrees** are numbered, posted to the decrees channel, and can be repealed (the original post is
