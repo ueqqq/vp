@@ -1,7 +1,7 @@
 discord.py[voice]>=2.7.1
 aiohttp>=3.9.0
+wavelink>=3.5.2
 python-dotenv>=1.0.0
 cloudscraper>=1.2.71   # needed for Minecraft-Server-List (Cloudflare)
 tzdata                 # timezone data for QUOTE_TZ on hosts that lack it
-yt-dlp>=2024.8.0
 davey>=0.1.0

@@ -6,6 +6,7 @@ import logging
 import sys
 
 import discord
+import wavelink
 from discord import app_commands
 from discord.ext import commands
 
@@ -93,9 +94,12 @@ class CastroBot(commands.Bot):
 
     async def close(self) -> None:
         try:
-            await self.store.close()
+            await wavelink.Pool.close()
         finally:
-            await super().close()
+            try:
+                await self.store.close()
+            finally:
+                await super().close()
 
 
 def main() -> None:

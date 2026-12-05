@@ -1,61 +1,51 @@
-"""Simple music player (Musico-style basics).
+"""Lavalink-backed music player.
 
-Requires: `yt-dlp`, Discord voice dependencies, and host FFmpeg.
-Works for YouTube / many direct links. Queue is per-guild.
+The Lavalink node may run on a separate machine from the Discord bot.
 """
 
 from __future__ import annotations
 
 import asyncio
 import logging
-import shlex
-import shutil
 from collections import deque
 from dataclasses import dataclass, field
 from typing import Deque
 
+import aiohttp
 import discord
+import wavelink
 from discord import app_commands
 from discord.ext import commands
 
 from core import config as cfg
-from core.ui import ModuleDisabled, embed, reply, success, error
+from core.ui import ModuleDisabled, embed, error, reply, success
 
 log = logging.getLogger("castro.music")
-
-try:
-    import yt_dlp
-except ImportError:  # pragma: no cover
-    yt_dlp = None
-
-YTDL_OPTS = {
-    "format": "bestaudio/best",
-    "quiet": True,
-    "no_warnings": True,
-    "default_search": "ytsearch",
-    "source_address": "0.0.0.0",
-    "extract_flat": False,
-}
-
-FFMPEG_OPTS = {
-    "before_options": "-hide_banner -loglevel quiet -reconnect 1 -reconnect_streamed 1 -reconnect_delay_max 5",
-    "options": "-vn",
-}
 
 
 @dataclass
 class Track:
-    title: str
-    url: str
-    webpage_url: str
-    duration: int | None
-    http_headers: dict[str, str]
+    playable: wavelink.Playable
     requester: discord.Member
+
+    @property
+    def title(self) -> str:
+        return self.playable.title
+
+    @property
+    def webpage_url(self) -> str | None:
+        return self.playable.uri
+
+    @property
+    def duration(self) -> int | None:
+        if self.playable.is_stream:
+            return None
+        return self.playable.length // 1000
 
 
 @dataclass
 class GuildPlayer:
-    voice: discord.VoiceClient | None = None
+    voice: wavelink.Player | None = None
     queue: Deque[Track] = field(default_factory=deque)
     current: Track | None = None
     playing: bool = False
@@ -66,6 +56,7 @@ class Music(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
         self.players: dict[int, GuildPlayer] = {}
+        self._node_lock = asyncio.Lock()
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if interaction.guild is None:
@@ -79,23 +70,42 @@ class Music(commands.Cog):
             self.players[guild_id] = GuildPlayer()
         return self.players[guild_id]
 
-    @staticmethod
-    def ffmpeg_executable() -> str | None:
-        return shutil.which("ffmpeg")
+    async def ensure_lavalink(self) -> bool:
+        nodes = wavelink.Pool.nodes
+        if any(node.status is wavelink.NodeStatus.CONNECTED for node in nodes.values()):
+            return True
+        if not cfg.LAVALINK_URI or not cfg.LAVALINK_PASSWORD:
+            log.error("Lavalink is not configured")
+            return False
 
-    @staticmethod
-    def ffmpeg_before_options(headers: dict[str, str]) -> str:
-        safe_headers = []
-        for key, value in headers.items():
-            if not isinstance(key, str) or not isinstance(value, str):
-                continue
-            if not key or any(char in key + value for char in "\r\n\x00"):
-                continue
-            safe_headers.append(f"{key}: {value}\r\n")
-        options = FFMPEG_OPTS["before_options"]
-        if safe_headers:
-            options += " -headers " + shlex.quote("".join(safe_headers))
-        return options
+        async with self._node_lock:
+            nodes = wavelink.Pool.nodes
+            if any(node.status is wavelink.NodeStatus.CONNECTED for node in nodes.values()):
+                return True
+            if nodes:
+                try:
+                    nodes = await wavelink.Pool.reconnect()
+                except (aiohttp.ClientError, asyncio.TimeoutError, wavelink.WavelinkException):
+                    log.exception("could not reconnect to Lavalink")
+                    return False
+                return any(node.status is wavelink.NodeStatus.CONNECTED for node in nodes.values())
+            node = wavelink.Node(
+                identifier="castro-audio",
+                uri=cfg.LAVALINK_URI,
+                password=cfg.LAVALINK_PASSWORD,
+                client=self.bot,
+                retries=0,
+            )
+            try:
+                nodes = await wavelink.Pool.connect(nodes=[node], client=self.bot)
+            except (aiohttp.ClientError, asyncio.TimeoutError, wavelink.WavelinkException):
+                log.exception("could not connect to Lavalink")
+                return False
+            if not nodes:
+                log.error("Lavalink did not connect; check the PC node, tunnel, URI, and password")
+                return False
+            log.info("connected to Lavalink node %s", node.identifier)
+            return True
 
     async def notify_playback_error(self, player: GuildPlayer, message: str) -> None:
         if player.text_channel is None:
@@ -106,7 +116,7 @@ class Music(commands.Cog):
         except discord.HTTPException:
             log.exception("could not send playback error message")
 
-    async def ensure_voice(self, interaction: discord.Interaction) -> discord.VoiceClient | None:
+    async def ensure_voice(self, interaction: discord.Interaction) -> wavelink.Player | None:
         if not interaction.user.voice or not interaction.user.voice.channel:
             await reply(interaction, embed=error("Not in voice", "Join a voice channel first, then try again."))
             return None
@@ -114,7 +124,7 @@ class Music(commands.Cog):
         if guild is None or guild.me is None:
             await reply(interaction, "❌ I couldn't verify my voice permissions in this server.")
             return None
-        player = self.get_player(interaction.guild_id)
+
         channel = interaction.user.voice.channel
         permissions = channel.permissions_for(guild.me)
         if not permissions.connect:
@@ -127,42 +137,48 @@ class Music(commands.Cog):
                 "permission in this channel's permissions and try again.",
             )
             return None
-        if player.voice and player.voice.is_connected():
-            if player.voice.channel.id != channel.id:
-                await player.voice.move_to(channel)
-            return player.voice
-        try:
-            player.voice = await channel.connect(timeout=15, reconnect=True)
-            return player.voice
-        except Exception as exc:
-            log.exception("voice connect failed")
-            await reply(interaction, f"❌ Could not join voice: {exc}")
+        if not await self.ensure_lavalink():
+            await reply(
+                interaction,
+                "❌ Castro's audio server is offline. Start Lavalink and its secure tunnel on the PC, "
+                "then check `LAVALINK_URI` and `LAVALINK_PASSWORD` in Wispbyte.",
+            )
             return None
 
-    def _extract(self, query: str) -> list[Track]:
-        if yt_dlp is None:
-            raise RuntimeError("yt-dlp is not installed")
-        with yt_dlp.YoutubeDL(YTDL_OPTS) as ydl:
-            info = ydl.extract_info(query, download=False)
-            entries = info.get("entries") or [info]
-            tracks = []
-            for e in entries[:15]:  # safety limit for playlists
-                if not e:
-                    continue
-                headers = e.get("http_headers") or {}
-                if not isinstance(headers, dict):
-                    headers = {}
-                tracks.append(
-                    Track(
-                        title=e.get("title") or "Unknown",
-                        url=e.get("url") or e.get("webpage_url"),
-                        webpage_url=e.get("webpage_url") or e.get("url") or query,
-                        duration=e.get("duration"),
-                        http_headers=headers,
-                        requester=None,  # filled later
-                    )
-                )
-            return tracks
+        player = self.get_player(interaction.guild_id)
+        existing = guild.voice_client
+        if isinstance(existing, wavelink.Player):
+            player.voice = existing
+            if existing.channel.id != channel.id:
+                try:
+                    await existing.move_to(channel, timeout=15, self_deaf=True)
+                except (discord.DiscordException, wavelink.ChannelTimeoutException, asyncio.TimeoutError):
+                    log.exception("voice move failed")
+                    await reply(interaction, "❌ Could not move Castro to your voice channel.")
+                    return None
+            return existing
+
+        if existing is not None:
+            await existing.disconnect(force=True)
+        try:
+            player.voice = await channel.connect(
+                cls=wavelink.Player,
+                timeout=15,
+                reconnect=True,
+                self_deaf=True,
+            )
+            return player.voice
+        except (discord.DiscordException, wavelink.ChannelTimeoutException, asyncio.TimeoutError):
+            log.exception("voice connect failed")
+            await reply(interaction, "❌ Could not connect to the voice channel.")
+            return None
+
+    @staticmethod
+    async def search_tracks(query: str) -> list[wavelink.Playable]:
+        results = await wavelink.Playable.search(query, source=wavelink.TrackSource.YouTube)
+        if isinstance(results, wavelink.Playlist):
+            return list(results.tracks[:15])
+        return list(results[:15])
 
     async def play_next(self, guild_id: int) -> None:
         player = self.get_player(guild_id)
@@ -170,134 +186,118 @@ class Music(commands.Cog):
             player.current = None
             player.playing = False
             return
-        if not player.voice or not player.voice.is_connected():
-            # Voice was lost (kicked, disconnect, leave). Clear state instead of crashing.
+        if not player.voice or not player.voice.connected:
             player.queue.clear()
             player.current = None
             player.playing = False
             player.voice = None
             return
+
         track = player.queue.popleft()
         player.current = track
         player.playing = True
-
-        def after_play(err):
-            try:
-                asyncio.run_coroutine_threadsafe(self.track_finished(guild_id, err), self.bot.loop)
-            except RuntimeError:
-                log.debug("music event loop closed before track cleanup")
-
         try:
-            source = discord.FFmpegOpusAudio(
-                track.url,
-                executable=self.ffmpeg_executable(),
-                bitrate=128,
-                before_options=self.ffmpeg_before_options(track.http_headers),
-                options=FFMPEG_OPTS["options"],
-            )
-            player.voice.play(source, after=after_play)
-            log.info("started audio playback in guild %s", guild_id)
-        except (discord.DiscordException, OSError, RuntimeError):
+            await player.voice.play(track.playable, volume=100)
+            log.info("started Lavalink playback in guild %s", guild_id)
+        except (aiohttp.ClientError, discord.DiscordException, wavelink.WavelinkException):
             log.exception("failed to start track: %s", track.title)
             player.current = None
             player.playing = False
             await self.notify_playback_error(
                 player,
-                "I found the song but couldn't start its audio. Check the FFmpeg and yt-dlp "
-                "installation in the bot logs; I'll try the next queued track.",
+                "I found the song but Lavalink couldn't start it. Check the PC node logs; I'll try the next track.",
             )
             await self.play_next(guild_id)
 
-    async def track_finished(self, guild_id: int, playback_error: Exception | None) -> None:
-        player = self.get_player(guild_id)
-        if playback_error is not None:
-            log.error("audio stream failed (%s)", type(playback_error).__name__)
-            await self.notify_playback_error(
-                player,
-                "The audio stream failed, so I skipped this track. Check the bot logs for details.",
-            )
-        else:
-            log.info("audio track ended in guild %s", guild_id)
-        await self.play_next(guild_id)
+    @commands.Cog.listener()
+    async def on_wavelink_track_end(self, payload: wavelink.TrackEndEventPayload) -> None:
+        voice = payload.player
+        if voice is None or voice.guild is None or payload.reason == "replaced":
+            return
+        player = self.players.get(voice.guild.id)
+        if player is None:
+            return
+        if player.current and player.current.playable.encoded == payload.track.encoded:
+            player.current = None
+            player.playing = False
+        await self.play_next(voice.guild.id)
 
     # ── slash commands ────────────────────────────────────────────────────────
     @app_commands.command(name="play", description="Play a song or add it to the queue")
     @app_commands.describe(query="Song name or URL")
     async def play(self, interaction: discord.Interaction, query: str):
-        if yt_dlp is None:
-            return await reply(interaction, "❌ Music is not available (yt-dlp missing).")
-        if self.ffmpeg_executable() is None:
-            return await reply(
-                interaction,
-                "❌ Audio playback is unavailable: FFmpeg was not found. Install the project "
-                "requirements and make sure FFmpeg is installed on the host and available on PATH.",
-            )
-        # Defer FIRST: joining voice can take several seconds, and Discord drops the interaction after 3.
         await interaction.response.defer(ephemeral=True)
         voice = await self.ensure_voice(interaction)
         if voice is None:
             return
         try:
-            tracks = await asyncio.to_thread(self._extract, query)
-        except Exception as exc:
-            return await interaction.followup.send(f"❌ Could not load: {exc}", ephemeral=True)
+            tracks = await self.search_tracks(query)
+        except (aiohttp.ClientError, wavelink.WavelinkException):
+            log.exception("Lavalink search failed")
+            return await interaction.followup.send(
+                "❌ Lavalink couldn't search for that track. Check the PC node logs and YouTube plugin.",
+                ephemeral=True,
+            )
         if not tracks:
             return await interaction.followup.send("❌ Nothing found.", ephemeral=True)
 
         player = self.get_player(interaction.guild_id)
+        player.voice = voice
         player.text_channel = interaction.channel
-        for t in tracks:
-            t.requester = interaction.user
-            player.queue.append(t)
+        for playable in tracks:
+            player.queue.append(Track(playable=playable, requester=interaction.user))
 
         first = tracks[0]
         msg = f"✅ Queued **{first.title}**"
         if len(tracks) > 1:
-            msg += f" (+{len(tracks)-1} more)"
+            msg += f" (+{len(tracks) - 1} more)"
         await interaction.followup.send(msg, ephemeral=True)
 
         if not player.playing:
             await self.play_next(interaction.guild_id)
 
-    @app_commands.command(name="audiotest", description="Play a short test tone to check voice audio")
+    @app_commands.command(name="audiotest", description="Test audio through the Lavalink server")
     async def audiotest(self, interaction: discord.Interaction):
-        if self.ffmpeg_executable() is None:
-            return await reply(interaction, "❌ FFmpeg was not found on the host.")
         await interaction.response.defer(ephemeral=True)
         voice = await self.ensure_voice(interaction)
         if voice is None:
             return
         player = self.get_player(interaction.guild_id)
-        if voice.is_playing() or voice.is_paused() or player.queue:
+        if voice.playing or voice.paused or player.queue:
             return await interaction.followup.send(
                 "Stop the current track and clear the queue before running the audio test.",
                 ephemeral=True,
             )
-
-        def after_test(err):
-            if err:
-                log.error("audio test failed (%s)", type(err).__name__)
-            else:
-                log.info("audio test ended in guild %s", interaction.guild_id)
-
         try:
-            source = discord.FFmpegOpusAudio(
-                "sine=frequency=880:duration=5",
-                executable=self.ffmpeg_executable(),
-                bitrate=96,
-                before_options="-f lavfi -hide_banner -loglevel quiet",
-                options="-vn",
-            )
-            voice.play(source, after=after_test)
-        except (discord.DiscordException, OSError, RuntimeError):
-            log.exception("could not start audio test")
+            tracks = await self.search_tracks("1 kHz test tone 5 seconds")
+        except (aiohttp.ClientError, wavelink.WavelinkException):
+            log.exception("Lavalink audio-test search failed")
             return await interaction.followup.send(
-                "❌ I couldn't start the voice audio test. Check the Wispbyte logs.",
+                "❌ Lavalink couldn't load the test audio. Check the PC node logs.",
                 ephemeral=True,
             )
-        log.info("started audio test in guild %s", interaction.guild_id)
+        if not tracks:
+            return await interaction.followup.send(
+                "❌ Lavalink couldn't find test audio. Try `/play` with a song URL to test playback.",
+                ephemeral=True,
+            )
+
+        player.voice = voice
+        player.text_channel = interaction.channel
+        player.current = Track(playable=tracks[0], requester=interaction.user)
+        player.playing = True
+        try:
+            await voice.play(tracks[0], end=5000, volume=100)
+        except (aiohttp.ClientError, discord.DiscordException, wavelink.WavelinkException):
+            player.current = None
+            player.playing = False
+            log.exception("could not start Lavalink audio test")
+            return await interaction.followup.send(
+                "❌ Lavalink couldn't start the audio test. Check the PC node logs.",
+                ephemeral=True,
+            )
         await interaction.followup.send(
-            "Playing a five-second test tone. If it is silent, the issue is in Discord voice output, not YouTube.",
+            "Playing a short YouTube test tone through Lavalink. If this is silent, check the Lavalink and tunnel logs.",
             ephemeral=True,
         )
 
@@ -306,15 +306,15 @@ class Music(commands.Cog):
         player = self.get_player(interaction.guild_id)
         if not player.voice or not player.playing:
             return await reply(interaction, embed=error("Nothing playing", "There is no track currently playing."))
-        player.voice.stop()
+        await player.voice.skip(force=True)
         await reply(interaction, embed=success("Skipped", "Playing the next track (if any)."))
 
     @app_commands.command(name="stop", description="Stop playback and clear the queue")
     async def stop(self, interaction: discord.Interaction):
         player = self.get_player(interaction.guild_id)
         player.queue.clear()
-        if player.voice and player.voice.is_playing():
-            player.voice.stop()
+        if player.voice and player.voice.playing:
+            await player.voice.stop(force=True)
         player.playing = False
         player.current = None
         await reply(interaction, embed=success("Stopped", "Playback stopped and the queue was cleared."))
@@ -322,8 +322,8 @@ class Music(commands.Cog):
     @app_commands.command(name="pause", description="Pause the current track")
     async def pause(self, interaction: discord.Interaction):
         player = self.get_player(interaction.guild_id)
-        if player.voice and player.voice.is_playing():
-            player.voice.pause()
+        if player.voice and player.voice.playing:
+            await player.voice.pause(True)
             await reply(interaction, embed=success("Paused", "Playback is paused. Use `/resume` to continue."))
         else:
             await reply(interaction, embed=error("Nothing playing", "There is no track currently playing."))
@@ -331,8 +331,8 @@ class Music(commands.Cog):
     @app_commands.command(name="resume", description="Resume playback")
     async def resume(self, interaction: discord.Interaction):
         player = self.get_player(interaction.guild_id)
-        if player.voice and player.voice.is_paused():
-            player.voice.resume()
+        if player.voice and player.voice.paused:
+            await player.voice.pause(False)
             await reply(interaction, embed=success("Resumed", "Playback continues."))
         else:
             await reply(interaction, embed=error("Nothing paused", "There is nothing paused right now."))
@@ -345,8 +345,8 @@ class Music(commands.Cog):
         lines = []
         if player.current:
             lines.append(f"**Now:** {player.current.title}")
-        for i, t in enumerate(list(player.queue)[:12], 1):
-            lines.append(f"`{i}.` {t.title}")
+        for i, track in enumerate(list(player.queue)[:12], 1):
+            lines.append(f"`{i}.` {track.title}")
         if len(player.queue) > 12:
             lines.append(f"… and {len(player.queue) - 12} more")
         await reply(interaction, embed=embed("Queue", "\n".join(lines), cfg.BLUE))
@@ -356,20 +356,20 @@ class Music(commands.Cog):
         player = self.get_player(interaction.guild_id)
         if not player.current:
             return await reply(interaction, embed=error("Nothing playing", "There is no track currently playing."))
-        t = player.current
-        if player.voice and player.voice.is_playing():
-            state = "Audio source: active"
-        elif player.voice and player.voice.is_paused():
+        track = player.current
+        if player.voice and player.voice.paused:
             state = "Audio source: paused"
+        elif player.voice and player.voice.playing:
+            state = "Audio source: active"
         else:
             state = "Audio source: not active"
         em = embed(
             "Now Playing",
-            f"**{t.title}**\nRequested by {t.requester.mention}\n\n{state}",
+            f"**{track.title}**\nRequested by {track.requester.mention}\n\n{state}",
             cfg.RED,
         )
-        if t.webpage_url:
-            em.url = t.webpage_url
+        if track.webpage_url:
+            em.url = track.webpage_url
         await reply(interaction, embed=em)
 
     @app_commands.command(name="leave", description="Disconnect the bot from voice")
@@ -378,7 +378,7 @@ class Music(commands.Cog):
         player.queue.clear()
         player.current = None
         player.playing = False
-        if player.voice and player.voice.is_connected():
+        if player.voice and player.voice.connected:
             await player.voice.disconnect()
             player.voice = None
         await reply(interaction, embed=success("Disconnected", "Left the voice channel."))

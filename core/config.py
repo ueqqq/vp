@@ -22,7 +22,7 @@ def _int(name: str, default: int, minimum: int | None = None) -> int:
 
 
 BOT_NAME = "Castro"
-VERSION = "2.6.1"  # bump when slash commands change; triggers a one-time re-sync
+VERSION = "2.6.2"  # bump when slash commands change; triggers a one-time re-sync
 NATION_NAME = "Cuba"
 NATION_FLAG = "🇨🇺"
 
@@ -35,6 +35,9 @@ OLLAMA_API_KEY = os.getenv("OLLAMA_API_KEY", "").strip()
 OLLAMA_BASIC_AUTH_USERNAME = os.getenv("OLLAMA_BASIC_AUTH_USERNAME", "").strip()
 OLLAMA_BASIC_AUTH_PASSWORD = os.getenv("OLLAMA_BASIC_AUTH_PASSWORD", "")
 OLLAMA_TIMEOUT_SECONDS = min(_int("OLLAMA_TIMEOUT_SECONDS", 90, 10), 180)
+# Public community node keeps music usable without running a server on the user's PC.
+LAVALINK_URI = os.getenv("LAVALINK_URI", "https://freelavalinkvinster.in:443").strip().rstrip("/")
+LAVALINK_PASSWORD = os.getenv("LAVALINK_PASSWORD", "youshallnotpass")
 
 # ── Vote party ────────────────────────────────────────────────────────────────
 VOTE_GOAL = _int("VOTE_GOAL", 250, 1)

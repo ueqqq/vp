@@ -17,6 +17,15 @@ the permissions: Create Events (for `/event create`), Connect and Speak (for `/p
 Manage Channels, Send Messages, Embed Links, Read Message History.
 Put the bot's role **above** the Citizen / Ally / VP roles.
 
+## Update an existing Wispbyte install
+1. Download and extract this ZIP.
+2. Copy the extracted files into the existing Castro project folder (the folder containing `bot.py`).
+   Choose **Replace files** if Windows asks. Keep your existing `.env` and `data` folder.
+3. Upload/push the updated project to Wispbyte and restart the server.
+
+The ZIP does not include your bot token or server data. Do not replace or delete your existing `.env`
+or `data` folder.
+
 ## First-time setup (all inside Discord)
 1. `/castro status` shows a checklist of what's configured.
 2. `/castro setchannel` for: welcome, quotes, votes, applications, decrees, treaties, logs, ticket category.
@@ -104,9 +113,15 @@ Turn on **Daily Cuban word** to post a *palabra del día* with the quote. The sl
 Cuban usage; regional use varies, so have a Cuban member review anything you add.
 
 ## Music
-`/play` requires `discord.py[voice]>=2.7.1` for current Discord voice protocol support, plus `yt-dlp`,
-`davey`, and FFmpeg installed on the host and available on `PATH`. Streaming from YouTube may break
-their terms of service and music bots tend to be shut down, so use it with that in mind.
+Music uses Wavelink and a public Lavalink v4 node by default. No Java, ngrok, or always-on PC is needed.
+The node listing advertises YouTube support at
+[freelavalinkvinster.in](https://lavalink-list.darrennathanael.com/SSL/Lavalink-SSL/).
+
+Public nodes are community services: they can be unavailable or change their access details, and their
+operators handle track searches and playback requests. If Castro cannot connect, check the listing for
+another compatible node. To override the default, set `LAVALINK_URI` and `LAVALINK_PASSWORD` in
+Wispbyte's environment settings. Existing values there override the defaults in this package.
+Use `/play` or `/audiotest` to test audio.
 
 ## Government and diplomacy
 * **Decrees** are numbered, posted to the decrees channel, and can be repealed (the original post is
