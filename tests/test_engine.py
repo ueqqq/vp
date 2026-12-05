@@ -2,6 +2,7 @@ import sys, unittest, tempfile, json
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from core.config import VOTE_SITES
 from votes.engine import VoteEngine, new_state, try_claim, WAITING, NORMAL, MOMENTUM, CLOSE, FINAL, CELEBRATION
 from votes.parsing import parse_count
 
@@ -62,13 +63,24 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(e.phase(3), CELEBRATION)
         self.assertEqual(len(e.state["parties"]), 1)
 
-    def test_backwards_reading_rejected(self):
+    def test_counter_reset_needs_confirmation_and_preserves_progress(self):
         e = make()
         e.apply({"A": 500, "B": 500, "C": 500}, 1)
-        r = e.apply({"A": 12, "B": 500, "C": 500}, 2)  # the old '13,456 -> 13' style bug
+        e.apply({"A": 550, "B": 500, "C": 500}, 2)
+        self.assertEqual(e.progress, 50)
+
+        r = e.apply({"A": 12, "B": 500, "C": 500}, 3)
         self.assertIn("A", r.rejected)
-        self.assertEqual(e.state["counts"]["A"], 500)
-        self.assertEqual(e.progress, 0)
+        self.assertEqual(e.state["counts"]["A"], 550)
+        self.assertEqual(e.progress, 50)
+
+        r = e.apply({"A": 12, "B": 500, "C": 500}, 4)
+        self.assertIn("A", r.accepted)
+        self.assertEqual(e.state["counts"]["A"], 12)
+        self.assertEqual(e.progress, 50)
+
+        e.apply({"A": 17, "B": 500, "C": 500}, 5)
+        self.assertEqual(e.progress, 55)
 
     def test_huge_jump_needs_confirmation(self):
         e = make(max_jump=500)
@@ -127,6 +139,11 @@ class ClaimTests(unittest.TestCase):
 class ParseTests(unittest.TestCase):
     def test_thousands_separator(self):
         self.assertEqual(parse_count("<b>13,456 Votes - All time</b>", [r"<b>(\d[\d,]*)\s+Votes\s*-\s*All time</b>"]), 13456)
+
+    def test_minecraft_server_list_monthly_vote_count(self):
+        html = '<div class="m-small m-muted">1,064 votes in December · thank you for supporting the server</div>'
+        site = next(site for site in VOTE_SITES if site["name"] == "Minecraft-Server-List")
+        self.assertEqual(parse_count(html, site["patterns"]), 1064)
 
     def test_falls_through_patterns(self):
         pats = [r"nope(\d+)", r"Vote\(s\)[^0-9]{0,50}(\d[\d,]*)"]

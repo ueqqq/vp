@@ -72,6 +72,7 @@ VOTE_SITES = [
         "emoji": "🔴",
         "cloudflare": True,  # sits behind Cloudflare; fetched with cloudscraper in a thread
         "patterns": [
+            r"(\d[\d,]*)\s+votes\s+in\s+[A-Za-z]+",
             r"(\d[\d,]*)\s+Players have voted",
             r"<b>(\d[\d,]*)\s+Votes\s*-\s*All time</b>",
         ],

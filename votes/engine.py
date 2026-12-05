@@ -1,8 +1,8 @@
 """Vote-party cycle logic. No Discord, no network: feed it readings, it tells you what happened.
 
 Design rules (each one fixes a problem in the old bot):
-  * vote totals on these sites are all-time counters, so they only ever go UP. A reading
-    lower than the last one is a bad scrape and is rejected, never accepted.
+  * lower counters are held until a subsequent reading confirms the reset. The baseline
+    shifts by the same amount, preserving vote-party progress.
   * a huge jump is held until a second scrape confirms it, instead of corrupting the baseline.
   * a failed site keeps its last known number but is reported as stale, never as fresh.
   * a cycle starts once a majority of sites have been read at least once (so one dead
@@ -121,8 +121,17 @@ class VoteEngine:
                 continue
             prev = counts.get(site)
             if prev is not None and new < prev:
-                result.rejected[site] = f"went backwards ({prev} -> {new})"
-                continue
+                candidate = pending.get(site)
+                if candidate is None or candidate >= prev or new < candidate:
+                    pending[site] = new
+                    result.rejected[site] = (
+                        f"went backwards ({prev} -> {new}), waiting for confirmation"
+                    )
+                    continue
+                pending.pop(site, None)
+                if self.state["baseline"] is not None:
+                    self.state["baseline"] -= prev - new
+                log.info("%s counter reset confirmed (%s -> %s)", site, prev, new)
             if prev is not None and new - prev > self.max_jump and pending.get(site) != new:
                 pending[site] = new  # needs a second matching reading before we trust it
                 result.rejected[site] = f"jump of {new - prev}, waiting for confirmation"
