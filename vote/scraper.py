@@ -5,14 +5,17 @@ Enhanced vote scraper with advanced error handling, retry logic, and analytics
 import re
 import asyncio
 import aiohttp
-import cloudscraper
 from bs4 import BeautifulSoup
-from typing import Optional, Dict, List, Tuple
-from datetime import datetime, timedelta
+from typing import Optional, Dict, Tuple
+from datetime import datetime
 import logging
 
-from config import BOT_NAME, VOTE_SITES, SCRAPE_INTERVAL_SECONDS
-from core.data_manager import data_manager
+from config import BOT_NAME, VOTE_SITES
+
+try:
+    from playwright.async_api import async_playwright
+except ImportError:
+    async_playwright = None
 
 logger = logging.getLogger(BOT_NAME)
 
@@ -21,9 +24,12 @@ class AdvancedVoteScraper:
     
     def __init__(self):
         self.session: Optional[aiohttp.ClientSession] = None
+        self.playwright = None
+        self.browser = None
         self.last_successful_counts = {}
         self.scrape_attempts = {}
         self.consecutive_failures = {}
+        self.stale_sites = set()
         self.scrape_history = []  # Track all scrape attempts
         self.site_health = {}  # Track site health metrics
         
@@ -36,12 +42,13 @@ class AdvancedVoteScraper:
                 "uptime": 100.0,
                 "avg_response_time": 0,
                 "last_success": None,
+                "last_attempt": None,
                 "total_scrapes": 0,
                 "successful_scrapes": 0
             }
     
     async def start(self):
-        """Initialize HTTP session"""
+        """Initialize HTTP session and optional browser fallback."""
         self.session = aiohttp.ClientSession(
             headers={
                 "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
@@ -49,11 +56,39 @@ class AdvancedVoteScraper:
                 "Accept-Language": "en-US,en;q=0.9",
             }
         )
+        if async_playwright is None:
+            logger.info("Playwright is not installed; browser fallback is disabled")
+            return
+
+        try:
+            self.playwright = await async_playwright().start()
+            self.browser = await self.playwright.chromium.launch(headless=True)
+            logger.info("Playwright browser fallback is ready")
+        except Exception as e:
+            logger.warning(f"Could not start Playwright browser fallback: {e}")
+            if self.playwright:
+                await self.playwright.stop()
+                self.playwright = None
     
     async def close(self):
-        """Close HTTP session"""
+        """Close HTTP session and optional browser."""
         if self.session:
             await self.session.close()
+            self.session = None
+        if self.browser:
+            await self.browser.close()
+            self.browser = None
+        if self.playwright:
+            await self.playwright.stop()
+            self.playwright = None
+
+    @staticmethod
+    def _parse_count(text: str) -> Optional[int]:
+        """Parse plain or thousands-separated counts without truncating digits."""
+        match = re.search(r"(?<!\d)(\d{1,3}(?:,\d{3})+|\d+)(?!\d)", text)
+        if not match:
+            return None
+        return int(match.group(1).replace(",", ""))
     
     def _validate_vote_count(self, name: str, count: int, previous: Optional[int] = None) -> bool:
         """Validate vote count with advanced checks"""
@@ -86,9 +121,9 @@ class AdvancedVoteScraper:
                         tds = row.find_all('td')
                         if len(tds) >= 2:
                             vote_text = tds[1].get_text().strip()
-                            match = re.search(r'(\d+)', vote_text)
-                            if match:
-                                return int(match.group(1))
+                            count = self._parse_count(vote_text)
+                            if count is not None:
+                                return count
             
             # MinecraftServers.org
             elif site_name == "MinecraftServers.org":
@@ -98,20 +133,20 @@ class AdvancedVoteScraper:
                         label = cols[0].get_text().strip()
                         if label == "Votes":
                             vote_text = cols[1].get_text().strip()
-                            match = re.search(r'(\d+)', vote_text)
-                            if match:
-                                return int(match.group(1))
+                            count = self._parse_count(vote_text)
+                            if count is not None:
+                                return count
             
             # Minecraft-Server-List
             elif site_name == "Minecraft-Server-List":
                 text = soup.get_text()
-                match = re.search(r'(\d+)\s+Players have voted', text)
+                match = re.search(r'([\d,]+)\s+Players have voted', text, re.IGNORECASE)
                 if match:
-                    return int(match.group(1))
+                    return self._parse_count(match.group(1))
                 
-                match = re.search(r'<b>(\d+)\s+Votes\s*-\s*All time</b>', html, re.IGNORECASE)
+                match = re.search(r'<b>([\d,]+)\s+Votes\s*-\s*All time</b>', html, re.IGNORECASE)
                 if match:
-                    return int(match.group(1))
+                    return self._parse_count(match.group(1))
             
             return None
             
@@ -125,79 +160,101 @@ class AdvancedVoteScraper:
             try:
                 match = re.search(pattern, html, re.IGNORECASE | re.DOTALL)
                 if match:
-                    return int(match.group(1))
+                    count = self._parse_count(match.group(1))
+                    if count is not None:
+                        return count
             except Exception as e:
                 logger.debug(f"{site['name']}: Regex pattern failed - {e}")
                 continue
         return None
     
-    async def scrape_site(self, site: dict, max_retries: int = 3) -> Tuple[str, Optional[int]]:
+    async def scrape_site(self, site: dict, max_retries: int = 1) -> Tuple[str, Optional[int]]:
         """Scrape a single site with advanced retry logic"""
         name = site["name"]
         url = site["url"]
-        start_time = datetime.now()
+        if not self.session:
+            await self.start()
         
         # Update health tracking
         self.site_health[name]["total_scrapes"] += 1
         
         for attempt in range(max_retries + 1):
             try:
-                # Get HTML content
-                if name == "Minecraft-Server-List":
-                    html = await self._fetch_with_cloudscraper(url, name)
+                html = await self._fetch_with_aiohttp(url, name)
+                if html:
+                    count = self._extract_with_beautifulsoup(html, name)
+                    if count is None:
+                        count = self._extract_with_regex(html, site)
+                    if count is not None and self._validate_vote_count(
+                        name, count, self.last_successful_counts.get(name)
+                    ):
+                        logger.info(f"{name}: Found {count} votes (HTTP)")
+                        self._record_success(name, count)
+                        return name, count
+
+                    logger.warning(
+                        f"{name}: Could not extract vote count "
+                        f"(attempt {attempt + 1}/{max_retries + 1})"
+                    )
                 else:
-                    html = await self._fetch_with_aiohttp(url, name)
-                
-                if not html:
-                    if attempt < max_retries:
-                        wait_time = min(2 ** attempt, 10)
-                        logger.info(f"{name}: Retry {attempt + 1}/{max_retries} (waiting {wait_time}s)")
-                        await asyncio.sleep(wait_time)
-                        continue
-                    return self._get_cached_or_none(name)
-                
-                # Strategy 1: BeautifulSoup
-                count = self._extract_with_beautifulsoup(html, name)
-                if count is not None and self._validate_vote_count(name, count, self.last_successful_counts.get(name)):
-                    logger.info(f"{name}: Found {count} votes (BeautifulSoup)")
-                    self._record_success(name, count)
-                    return name, count
-                
-                # Strategy 2: Regex
-                count = self._extract_with_regex(html, site)
-                if count is not None and self._validate_vote_count(name, count, self.last_successful_counts.get(name)):
-                    logger.info(f"{name}: Found {count} votes (Regex)")
-                    self._record_success(name, count)
-                    return name, count
-                
-                # Both strategies failed
-                logger.warning(f"{name}: Could not extract vote count (attempt {attempt + 1}/{max_retries + 1})")
-                
-                if attempt < max_retries:
-                    wait_time = min(2 ** attempt, 10)
-                    await asyncio.sleep(wait_time)
-                    continue
-                
-                # All attempts failed
-                self._record_failure(name)
-                return self._get_cached_or_none(name)
-            
+                    logger.warning(f"{name}: No page content (attempt {attempt + 1}/{max_retries + 1})")
+
             except Exception as e:
                 logger.error(f"{name}: Scrape error (attempt {attempt + 1}/{max_retries + 1}) - {e}")
-                if attempt < max_retries:
-                    wait_time = min(2 ** attempt, 10)
-                    await asyncio.sleep(wait_time)
-                    continue
-                self._record_failure(name)
-                return self._get_cached_or_none(name)
+            
+            if attempt < max_retries:
+                wait_time = min(2 ** attempt, 10)
+                await asyncio.sleep(wait_time)
+
+        count = await self._extract_with_playwright(url, name)
+        if count is not None and self._validate_vote_count(
+            name, count, self.last_successful_counts.get(name)
+        ):
+            logger.info(f"{name}: Found {count} votes (Playwright)")
+            self._record_success(name, count, method="playwright")
+            return name, count
+
+        self._record_failure(name)
+        return self._get_cached_or_none(name)
     
-    def _record_success(self, name: str, count: int):
+    async def _extract_with_playwright(self, url: str, name: str) -> Optional[int]:
+        """Render a page as a final fallback when static HTML is insufficient."""
+        if not self.browser:
+            return None
+
+        page = None
+        try:
+            page = await self.browser.new_page()
+            await page.goto(url, wait_until="domcontentloaded", timeout=15000)
+            html = await page.content()
+            count = self._extract_with_beautifulsoup(html, name)
+            if count is None:
+                site = next((item for item in VOTE_SITES if item["name"] == name), None)
+                if site:
+                    count = self._extract_with_regex(html, site)
+            return count
+        except Exception as e:
+            logger.warning(f"{name}: Browser fallback failed: {e}")
+            return None
+        finally:
+            if page:
+                try:
+                    await page.close()
+                except Exception as e:
+                    logger.warning(f"{name}: Could not close browser page: {e}")
+
+    def _record_success(self, name: str, count: int, method: str = "http"):
         """Record successful scrape"""
+        now = datetime.now()
         self.last_successful_counts[name] = count
         self.scrape_attempts[name]["success"] += 1
+        if method == "playwright":
+            self.scrape_attempts[name]["playwright"] += 1
         self.consecutive_failures[name] = 0
+        self.stale_sites.discard(name)
         self.site_health[name]["successful_scrapes"] += 1
-        self.site_health[name]["last_success"] = datetime.now().isoformat()
+        self.site_health[name]["last_success"] = now.isoformat()
+        self.site_health[name]["last_attempt"] = now.isoformat()
         
         # Calculate uptime
         total = self.site_health[name]["total_scrapes"]
@@ -206,7 +263,7 @@ class AdvancedVoteScraper:
         
         # Record in history
         self.scrape_history.append({
-            "timestamp": datetime.now().isoformat(),
+            "timestamp": now.isoformat(),
             "site": name,
             "success": True,
             "count": count
@@ -218,40 +275,37 @@ class AdvancedVoteScraper:
     
     def _record_failure(self, name: str):
         """Record failed scrape"""
+        now = datetime.now()
         self.scrape_attempts[name]["fail"] += 1
         self.consecutive_failures[name] += 1
+        self.stale_sites.add(name)
+        self.site_health[name]["last_attempt"] = now.isoformat()
         
         # Record in history
         self.scrape_history.append({
-            "timestamp": datetime.now().isoformat(),
+            "timestamp": now.isoformat(),
             "site": name,
             "success": False,
             "count": None
         })
+        total = self.site_health[name]["total_scrapes"]
+        successful = self.site_health[name]["successful_scrapes"]
+        self.site_health[name]["uptime"] = (successful / total * 100) if total > 0 else 100.0
+        if self.consecutive_failures[name] >= 5:
+            logger.error(
+                f"{name}: {self.consecutive_failures[name]} consecutive scrape failures"
+            )
         
         # Keep only last 1000 entries
         if len(self.scrape_history) > 1000:
             self.scrape_history = self.scrape_history[-1000:]
     
-    async def _fetch_with_cloudscraper(self, url: str, name: str) -> Optional[str]:
-        """Fetch HTML using cloudscraper"""
-        try:
-            scraper = cloudscraper.create_scraper()
-            response = scraper.get(url, timeout=20)
-            
-            if response.status_code != 200:
-                logger.warning(f"{name}: HTTP {response.status_code}")
-                return None
-            
-            return response.text
-        except Exception as e:
-            logger.error(f"{name}: Cloudscraper error - {e}")
-            return None
-    
     async def _fetch_with_aiohttp(self, url: str, name: str) -> Optional[str]:
         """Fetch HTML using aiohttp"""
+        if not self.session:
+            return None
         try:
-            async with self.session.get(url, timeout=aiohttp.ClientTimeout(total=20)) as resp:
+            async with self.session.get(url, timeout=aiohttp.ClientTimeout(total=12)) as resp:
                 if resp.status != 200:
                     logger.warning(f"{name}: HTTP {resp.status}")
                     return None
@@ -272,18 +326,14 @@ class AdvancedVoteScraper:
         return name, None
     
     async def scrape_all(self) -> Tuple[Dict[str, Optional[int]], int]:
-        """Scrape all sites and return counts"""
-        counts = {}
-        total = 0
-        
-        for i, site in enumerate(VOTE_SITES):
-            name, count = await self.scrape_site(site)
-            counts[name] = count
-            if count is not None:
-                total += count
-            
-            if i < len(VOTE_SITES) - 1:
-                await asyncio.sleep(1)
+        """Scrape configured sites concurrently and return their counts."""
+        if not self.session:
+            await self.start()
+        results = await asyncio.gather(
+            *(self.scrape_site(site) for site in VOTE_SITES)
+        )
+        counts = dict(results)
+        total = sum(count for count in counts.values() if count is not None)
         
         logger.info(f"Scrape complete: {counts} | Total: {total}")
         return counts, total
@@ -294,7 +344,9 @@ class AdvancedVoteScraper:
             "last_successful_counts": self.last_successful_counts.copy(),
             "scrape_attempts": self.scrape_attempts.copy(),
             "consecutive_failures": self.consecutive_failures.copy(),
+            "stale_sites": sorted(self.stale_sites),
             "site_health": self.site_health.copy(),
+            "browser_available": self.browser is not None,
             "recent_history": self.scrape_history[-10:] if self.scrape_history else []
         }
     

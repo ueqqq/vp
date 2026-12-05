@@ -15,7 +15,7 @@ THUMBNAIL_URL = os.getenv("BOT_THUMBNAIL_URL", "")
 # ─── Vote Party Settings ──────────────────────────────────────────────────────
 
 VOTE_GOAL = 250
-SCRAPE_INTERVAL_SECONDS = 15
+SCRAPE_INTERVAL_SECONDS = 60
 PING_THRESHOLD = 30
 PING_DELETE_SECONDS = 300
 MAX_VOTES_PER_CYCLE = 3
@@ -74,8 +74,8 @@ VOTE_SITES = [
         "url": "https://minecraft-mp.com/server-s349345",
         "emoji": "🟡",
         "fallback_patterns": [
-            r"Vote\(s\)</strong></td>\s*<td[^>]*>\s*(\d+)\s*</td>",
-            r"Vote\(s\)[^0-9]{0,50}(\d+)",
+            r"Vote\(s\)</strong></td>\s*<td[^>]*>\s*([\d,]+)\s*</td>",
+            r"Vote\(s\)[^0-9]{0,50}([\d,]+)",
         ],
     },
     {
@@ -83,8 +83,8 @@ VOTE_SITES = [
         "url": "https://minecraftservers.org/server/679302",
         "emoji": "🔵",
         "fallback_patterns": [
-            r">Votes</div>\s*<div[^>]*>\s*(\d+)\s*</div>",
-            r"Votes\s*</div>\s*<div[^>]*>\s*(\d+)\s*</div>",
+            r">Votes</div>\s*<div[^>]*>\s*([\d,]+)\s*</div>",
+            r"Votes\s*</div>\s*<div[^>]*>\s*([\d,]+)\s*</div>",
         ],
     },
     {
@@ -92,8 +92,8 @@ VOTE_SITES = [
         "url": "https://minecraft-server-list.com/server/513054/vote/",
         "emoji": "🔴",
         "fallback_patterns": [
-            r"(\d+)\s+Players have voted for this server in",
-            r"<b>(\d+)\s+Votes\s*-\s*All time</b>",
+            r"([\d,]+)\s+Players have voted for this server in",
+            r"<b>([\d,]+)\s+Votes\s*-\s*All time</b>",
         ],
     },
 ]
