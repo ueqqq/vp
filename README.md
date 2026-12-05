@@ -29,7 +29,7 @@ Put the bot's role **above** the Citizen / Ally / VP roles.
 ## Commands
 | Who | Command |
 |---|---|
-| Everyone | `/help` `/profile view\|edit` `/roster` `/decree list\|view` `/poll results` `/treaty list\|view` `/nation view` `/link` `/myvotes` `/leaderboard` `/quote today` `/cuba fact\|slang\|word\|dish\|music` `/funfact` `/language` `/play` `/skip` `/queue` `/nowplaying` `/pause` `/resume` `/stop` `/leave` |
+| Everyone | `/help` `/profile view\|edit` `/roster` `/decree list\|view` `/poll results` `/treaty list\|view` `/nation view` `/link` `/myvotes` `/leaderboard` `/quote today` `/cuba fact\|slang\|word\|dish\|music` `/funfact` `/language` `/play` `/audiotest` `/skip` `/queue` `/nowplaying` `/pause` `/resume` `/stop` `/leave` |
 | Citizens | vote on polls with the buttons (if a Citizen role is configured, only citizens can vote) |
 | Everyone | `/event upcoming` — view and RSVP to scheduled nation events |
 | Members with Create Events permission | `/event create` — schedule a Discord event with a timezone-aware date/time, location, and optional description |

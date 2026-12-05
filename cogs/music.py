@@ -195,6 +195,7 @@ class Music(commands.Cog):
                 options=FFMPEG_OPTS["options"],
             )
             player.voice.play(source, after=after_play)
+            log.info("started audio playback in guild %s", guild_id)
         except (discord.DiscordException, OSError, RuntimeError):
             log.exception("failed to start track: %s", track.title)
             player.current = None
@@ -214,6 +215,8 @@ class Music(commands.Cog):
                 player,
                 "The audio stream failed, so I skipped this track. Check the bot logs for details.",
             )
+        else:
+            log.info("audio track ended in guild %s", guild_id)
         await self.play_next(guild_id)
 
     # ── slash commands ────────────────────────────────────────────────────────
@@ -254,6 +257,47 @@ class Music(commands.Cog):
 
         if not player.playing:
             await self.play_next(interaction.guild_id)
+
+    @app_commands.command(name="audiotest", description="Play a short test tone to check voice audio")
+    async def audiotest(self, interaction: discord.Interaction):
+        if self.ffmpeg_executable() is None:
+            return await reply(interaction, "❌ FFmpeg was not found on the host.")
+        await interaction.response.defer(ephemeral=True)
+        voice = await self.ensure_voice(interaction)
+        if voice is None:
+            return
+        player = self.get_player(interaction.guild_id)
+        if voice.is_playing() or voice.is_paused() or player.queue:
+            return await interaction.followup.send(
+                "Stop the current track and clear the queue before running the audio test.",
+                ephemeral=True,
+            )
+
+        def after_test(err):
+            if err:
+                log.error("audio test failed (%s)", type(err).__name__)
+            else:
+                log.info("audio test ended in guild %s", interaction.guild_id)
+
+        try:
+            source = discord.FFmpegPCMAudio(
+                "sine=frequency=880:duration=5",
+                executable=self.ffmpeg_executable(),
+                before_options="-f lavfi -hide_banner -loglevel quiet",
+                options="-vn",
+            )
+            voice.play(source, after=after_test)
+        except (discord.DiscordException, OSError, RuntimeError):
+            log.exception("could not start audio test")
+            return await interaction.followup.send(
+                "❌ I couldn't start the voice audio test. Check the Wispbyte logs.",
+                ephemeral=True,
+            )
+        log.info("started audio test in guild %s", interaction.guild_id)
+        await interaction.followup.send(
+            "Playing a five-second test tone. If it is silent, the issue is in Discord voice output, not YouTube.",
+            ephemeral=True,
+        )
 
     @app_commands.command(name="skip", description="Skip the current track")
     async def skip(self, interaction: discord.Interaction):
@@ -311,7 +355,17 @@ class Music(commands.Cog):
         if not player.current:
             return await reply(interaction, embed=error("Nothing playing", "There is no track currently playing."))
         t = player.current
-        em = embed("Now Playing", f"**{t.title}**\nRequested by {t.requester.mention}", cfg.RED)
+        if player.voice and player.voice.is_playing():
+            state = "Audio source: active"
+        elif player.voice and player.voice.is_paused():
+            state = "Audio source: paused"
+        else:
+            state = "Audio source: not active"
+        em = embed(
+            "Now Playing",
+            f"**{t.title}**\nRequested by {t.requester.mention}\n\n{state}",
+            cfg.RED,
+        )
         if t.webpage_url:
             em.url = t.webpage_url
         await reply(interaction, embed=em)
