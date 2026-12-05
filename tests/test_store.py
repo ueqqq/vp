@@ -1,4 +1,4 @@
-import sys, asyncio, json, tempfile, unittest
+import sys, asyncio, json, tempfile, threading, unittest
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -27,6 +27,9 @@ class StoreTests(unittest.TestCase):
         async def run(d):
             s = Store(Path(d))
             await s.start(interval=0.05)
+            task = s._task
+            await s.start(interval=0.05)
+            self.assertIs(s._task, task)
             s.data("y", {})["k"] = "v"
             s.save("y")
             await asyncio.sleep(0.2)
@@ -34,9 +37,54 @@ class StoreTests(unittest.TestCase):
             s.data("y")["k"] = "w"
             s.save("y")
             await s.close()
+            self.assertTrue(task.done())
             self.assertEqual(json.loads((Path(d) / "y.json").read_text())["k"], "w")
         with tempfile.TemporaryDirectory() as d:
             asyncio.run(run(d))
+
+    def test_close_waits_for_in_progress_write(self):
+        async def run(d):
+            s = Store(Path(d))
+            started = threading.Event()
+            release = threading.Event()
+            original_write = s._write
+
+            def blocked_write(name, payload):
+                started.set()
+                if not release.wait(2):
+                    raise TimeoutError("test write was not released")
+                original_write(name, payload)
+
+            s._write = blocked_write
+            await s.start(interval=0.01)
+            s.data("y", {})["k"] = "v"
+            s.save("y")
+            self.assertTrue(await asyncio.to_thread(started.wait, 2))
+            closing = asyncio.create_task(s.close())
+            try:
+                await asyncio.sleep(0.01)
+                self.assertFalse(closing.done())
+            finally:
+                release.set()
+            await closing
+            self.assertEqual(json.loads((Path(d) / "y.json").read_text())["k"], "v")
+
+        with tempfile.TemporaryDirectory() as d:
+            asyncio.run(run(d))
+
+    def test_serialization_failure_keeps_data_dirty(self):
+        with tempfile.TemporaryDirectory() as d:
+            s = Store(Path(d))
+            s.data("bad", {})["unsupported"] = object()
+            s.save("bad")
+
+            with self.assertRaises(TypeError):
+                s.flush_sync()
+            self.assertIn("bad", s._dirty)
+
+            with self.assertRaises(TypeError):
+                asyncio.run(s.flush())
+            self.assertIn("bad", s._dirty)
 
 
 if __name__ == "__main__":

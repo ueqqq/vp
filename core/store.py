@@ -28,6 +28,7 @@ class Store:
         self._data: dict[str, Any] = {}
         self._dirty: set[str] = set()
         self._task: asyncio.Task | None = None
+        self._stop_event: asyncio.Event | None = None
 
     # ── access ────────────────────────────────────────────────────────────────
     def data(self, name: str, default: Any = None) -> Any:
@@ -66,18 +67,19 @@ class Store:
 
     def flush_sync(self) -> None:
         for name in list(self._dirty):
+            payload = json.dumps(self._data[name], indent=2, ensure_ascii=False)
             self._dirty.discard(name)
             try:
-                self._write(name, json.dumps(self._data[name], indent=2, ensure_ascii=False))
+                self._write(name, payload)
             except OSError as exc:
                 log.error("could not save %s: %s", name, exc)
                 self._dirty.add(name)
 
     async def flush(self) -> None:
         for name in list(self._dirty):
-            self._dirty.discard(name)
             # snapshot on the event loop so the thread never sees a half-mutated object
             payload = json.dumps(self._data[name], indent=2, ensure_ascii=False)
+            self._dirty.discard(name)
             try:
                 await asyncio.to_thread(self._write, name, payload)
             except OSError as exc:
@@ -86,15 +88,28 @@ class Store:
 
     # ── lifecycle ─────────────────────────────────────────────────────────────
     async def start(self, interval: float = 10.0) -> None:
+        if interval <= 0:
+            raise ValueError("interval must be positive")
+        if self._task is not None and not self._task.done():
+            return
+
+        stop_event = asyncio.Event()
+        self._stop_event = stop_event
+
         async def loop() -> None:
-            while True:
-                await asyncio.sleep(interval)
-                await self.flush()
+            while not stop_event.is_set():
+                try:
+                    await asyncio.wait_for(stop_event.wait(), timeout=interval)
+                except asyncio.TimeoutError:
+                    await self.flush()
 
         self._task = asyncio.create_task(loop())
 
     async def close(self) -> None:
-        if self._task:
-            self._task.cancel()
-            self._task = None
+        task, self._task = self._task, None
+        stop_event, self._stop_event = self._stop_event, None
+        if task is not None:
+            if stop_event is not None:
+                stop_event.set()
+            await task
         await self.flush()

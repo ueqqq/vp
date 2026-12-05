@@ -18,7 +18,7 @@ from core.ui import ModuleDisabled, reply
 log = logging.getLogger("castro")
 
 EXTENSIONS = ["cogs.votes", "cogs.hub", "cogs.applications", "cogs.support", "cogs.nation",
-              "cogs.citizens", "cogs.government", "cogs.diplomacy", "cogs.quotes", "cogs.fun",
+              "cogs.citizens", "cogs.government", "cogs.events", "cogs.diplomacy", "cogs.quotes", "cogs.fun",
               "cogs.music", "cogs.cuba", "cogs.status", "cogs.admin"]
 
 
@@ -75,6 +75,8 @@ class CastroBot(commands.Bot):
         if isinstance(error, ModuleDisabled):
             text = f"🔌 {error}"
         elif isinstance(error, app_commands.CheckFailure):
+            if interaction.response.is_done():
+                return
             text = "❌ You don't have permission to use that."
         else:
             log.error("command %s failed", getattr(interaction.command, "name", "?"), exc_info=error)
@@ -85,8 +87,10 @@ class CastroBot(commands.Bot):
             pass
 
     async def close(self) -> None:
-        await self.store.close()  # flush saved data before shutting down
-        await super().close()
+        try:
+            await self.store.close()
+        finally:
+            await super().close()
 
 
 def main() -> None:

@@ -35,6 +35,12 @@ class PollTests(unittest.TestCase):
         close(p, 100)
         self.assertFalse(is_expired(p, 200))  # already closed
 
+    def test_vote_after_deadline_is_rejected(self):
+        p = poll()
+        self.assertEqual(cast(p, 5, 0, now=100), "closed")
+        self.assertEqual(tally(p), [0, 0, 0])
+        self.assertEqual(cast(p, 5, 0, now=99), "ok")
+
     def test_winners_and_ties(self):
         p = poll()
         self.assertEqual(winners(p), [])

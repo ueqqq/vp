@@ -2,7 +2,7 @@
 
 A full nation bot, not just a vote tracker: citizen profiles and roster, decrees and citizen polls,
 a treaty register, applications, private support tickets, a nation directory, the vote-party tracker,
-a daily quote, and EN/ES replies. Slash commands and buttons only.
+a daily quote, native Discord events with RSVP, and EN/ES replies. Slash commands and buttons only.
 
 ## Run it
 ```bash
@@ -12,7 +12,8 @@ python bot.py
 ```
 In the Discord developer portal enable the **Server Members Intent** (and nothing else privileged;
 Castro does not read message content). Invite with the `bot` and `applications.commands` scopes and
-the permissions: Manage Roles, Manage Channels, Send Messages, Embed Links, Read Message History.
+the permissions: Create Events (for `/event create`), Manage Roles, Manage Channels, Send Messages,
+Embed Links, Read Message History.
 Put the bot's role **above** the Citizen / Ally / VP roles.
 
 ## First-time setup (all inside Discord)
@@ -29,9 +30,14 @@ Put the bot's role **above** the Citizen / Ally / VP roles.
 |---|---|
 | Everyone | `/help` `/profile view\|edit` `/roster` `/decree list\|view` `/poll results` `/treaty list\|view` `/nation view` `/link` `/myvotes` `/leaderboard` `/quote today` `/cuba fact\|slang\|word\|dish\|music` `/funfact` `/language` `/play` `/skip` `/queue` `/nowplaying` `/pause` `/resume` `/stop` `/leave` |
 | Citizens | vote on polls with the buttons (if a Citizen role is configured, only citizens can vote) |
+| Everyone | `/event upcoming` — view and RSVP to scheduled nation events |
+| Members with Create Events permission | `/event create` — schedule a Discord event with a timezone-aware date/time, location, and optional description |
 | Leadership | `/decree publish\|repeal` · `/poll create\|close` · `/treaty add\|update` · `/profile fix` · `/nation edit` · `/nation town add\|remove` · `/nation gov set\|remove` · `/nation relation set\|remove` |
 | Staff | `/quote add\|remove\|list\|post` |
 | Admin | `/castro setchannel\|setrole\|panel\|status\|sync` · `/castro settings\|set\|reset\|preview` · `/voteparty setup\|forceupdate\|setremaining\|rebase\|status` |
+
+`/help` now has a category menu for community, government, support, and staff commands. Shared command
+embeds include the Castro version in the footer to make troubleshooting screenshots easier.
 
 ## Settings: change almost anything from Discord
 Run **`/castro settings`** for a panel with seven categories. Pick a category, pick a setting, edit it in a form.
@@ -52,6 +58,9 @@ Templates are checked when you save them: an unknown placeholder is rejected wit
 so a typo can't break a message. Values in `.env` are now just the starting defaults.
 Settings are stored per server in `data/settings.json`.
 
+Events use Discord's native RSVP system. Enter `start_at` in ISO-8601 with a timezone offset
+(for example, `YYYY-MM-DDTHH:MM-06:00`) or `Z` for UTC. Attendees can RSVP from Discord's event page.
+
 ## Cuban culture
 `/cuba fact`, `slang`, `word`, `dish` and `music` serve bilingual (English/Español) content from
 `core/cuba.py`, which is plain data that's easy to extend. `/cuba slang asere` looks up a word, accents optional.
@@ -59,7 +68,8 @@ Turn on **Daily Cuban word** to post a *palabra del día* with the quote. The sl
 Cuban usage; regional use varies, so have a Cuban member review anything you add.
 
 ## Music
-`/play` needs **ffmpeg** installed on the host plus `yt-dlp` and `PyNaCl` (in requirements). Streaming from
+`/play` needs **ffmpeg** installed on the host plus `yt-dlp` and the `discord.py[voice]` extra (in requirements),
+which installs Discord's voice dependencies. Streaming from
 YouTube may break their terms of service and music bots tend to be shut down, so use it with that in mind.
 
 ## Government and diplomacy

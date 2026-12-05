@@ -12,9 +12,9 @@ def new_poll(poll_id: str, question: str, options: list[str], author: int, now: 
             "closes": closes, "status": "open", "votes": {}, "channel": None, "message": None}
 
 
-def cast(poll: dict, user_id: int, index: int) -> str:
+def cast(poll: dict, user_id: int, index: int, *, now: float | None = None) -> str:
     """Record or change a vote. Returns 'ok', 'changed', 'same', 'closed' or 'invalid'."""
-    if poll["status"] != "open":
+    if poll["status"] != "open" or (now is not None and is_expired(poll, now)):
         return "closed"
     if not 0 <= index < len(poll["options"]):
         return "invalid"

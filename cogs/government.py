@@ -211,8 +211,11 @@ class Government(commands.Cog):
         if (s.get(interaction.guild_id, "poll_citizens_only") and s.role(interaction.guild, "citizen")
                 and not (s.has_role(user, "citizen") or s.is_staff(user))):
             return await reply(interaction, "❌ Only citizens can vote in nation polls.")
-        result = polls.cast(p, user.id, index)
+        now = time.time()
+        result = polls.cast(p, user.id, index, now=now)
         if result == "closed":
+            if polls.is_expired(p, now):
+                await self.close_poll(p)
             return await reply(interaction, "🔒 This poll has closed.")
         if result == "invalid":
             return await reply(interaction, "❌ That option doesn't exist.")

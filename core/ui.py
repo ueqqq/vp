@@ -14,8 +14,9 @@ def embed(
     description: str | None = None,
     color: int = cfg.BLUE,
 ) -> discord.Embed:
-    """Base embed with optional Cuba footer branding."""
+    """Create a shared command embed with a consistent version footer."""
     em = discord.Embed(title=title, description=description, color=color)
+    em.set_footer(text=f"Castro v{cfg.VERSION}")
     return em
 
 

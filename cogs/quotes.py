@@ -93,12 +93,17 @@ class Quotes(commands.Cog):
             raise ModuleDisabled("Quotes are turned off on this server.")
         return True
 
-    def _primary_guild(self):
-        """The server that owns the daily schedule: the first one with a quotes channel set."""
+    def _quote_destinations(self):
         for guild in self.bot.guilds:
-            if self.bot.settings.channel(guild, "quotes"):
-                return guild
-        return None
+            if not self.bot.settings.enabled(guild.id, "quotes"):
+                continue
+            channel = self.bot.settings.channel(guild, "quotes")
+            if channel is not None:
+                yield guild, channel
+
+    def _primary_guild(self):
+        """The server that owns the daily schedule: the first enabled server with a quotes channel."""
+        return next((guild for guild, _ in self._quote_destinations()), None)
 
     def build(self, q: dict, guild_id: int | None = None) -> discord.Embed:
         i = ident(guild_id)
@@ -118,10 +123,7 @@ class Quotes(commands.Cog):
         if q is None:
             return False
         sent = False
-        for guild in self.bot.guilds:
-            channel = self.bot.settings.channel(guild, "quotes")
-            if channel is None:
-                continue
+        for guild, channel in self._quote_destinations():
             try:
                 await channel.send(embed=self.build(q, guild.id))
                 sent = True

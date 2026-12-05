@@ -11,33 +11,91 @@ from core.schema import render_template
 from core.ui import embed, ident, reply
 
 
-def help_embed(guild_id: int | None = None) -> discord.Embed:
+HELP_PAGES = {
+    "start": (
+        "Getting started",
+        "A quick guide for **{nation}**. Most replies are private so channels stay tidy.\n\n"
+        "`/help` — open this menu\n"
+        "`/language` — choose English or Español\n"
+        "`/nation view` — explore the nation directory",
+    ),
+    "community": (
+        "Community",
+        "`/profile view` · view a profile\n"
+        "`/profile edit` · update your bio or town\n"
+        "`/roster` · browse citizens\n"
+        "`/link` · link your Minecraft username\n"
+        "`/myvotes` · see your vote claims\n"
+        "`/leaderboard` · top vote claimers\n"
+        "`/event upcoming` · browse events and RSVP\n"
+        "`/quote today` · today's quote\n"
+        "`/cuba` · facts, slang, food, music, and daily word\n"
+        "`/funfact` · a quick fact\n"
+        "`/play` · `/queue` · `/skip` · `/nowplaying` · `/pause` · `/resume` · `/stop` · `/leave`",
+    ),
+    "government": (
+        "Government & diplomacy",
+        "Everyone: `/decree list` · `/decree view` · `/poll results` · `/treaty list` · `/treaty view`\n\n"
+        "Leadership: `/decree publish` · `/decree repeal` · `/poll create` · `/poll close` · "
+        "`/treaty add` · `/treaty update` · `/profile fix` · `/nation edit` · manage towns, government, and relations.\n\n"
+        "Polls use the buttons on the poll post. If a Citizen role is configured, only citizens can vote.",
+    ),
+    "support": (
+        "Applications & support",
+        "Use the buttons on the welcome or support panels to request citizenship, apply as an ally, "
+        "or open a private support ticket.\n\n"
+        "Staff can review applications and close tickets from their controls. Ask leadership if you "
+        "can't find the panels.",
+    ),
+    "staff": (
+        "Staff & server admins",
+        "Staff: `/quote add` · `/quote remove` · `/quote list` · `/quote post`\n\n"
+        "Admins: `/castro status` · `/castro settings` · `/castro setchannel` · `/castro setrole` · "
+        "`/castro panel` · `/castro preview` · `/castro sync`\n\n"
+        "Vote tracker: `/voteparty setup` · `/voteparty status` · `/voteparty forceupdate` · "
+        "`/voteparty setremaining` · `/voteparty rebase`",
+    ),
+}
+
+
+def help_embed(guild_id: int | None = None, category: str = "start") -> discord.Embed:
     i = ident(guild_id)
-    em = embed(f"{i.flag} Castro — Guía de comandos", color=i.primary)
-    em.description = (
-        f"Herramientas para **{i.name}**. Most replies are private so chat stays clean.\n\n"
-        "**Para todos · Everyone**\n"
-        "• `/help` — this guide\n"
-        "• `/nation` — directory, towns, government, relations\n"
-        "• `/quote today` — quote of the day\n"
-        "• `/cuba` — facts, slang, food, music, palabra del día\n"
-        "• `/profile` `/roster` `/decree list` `/poll results` `/treaty list`\n"
-        "• `/language` — English or Español\n"
-        "• Music: `/play` `/skip` `/queue` `/nowplaying` `/stop` `/pause` `/resume`\n\n"
-        "**Ciudadanía y apoyo · Citizenship & support**\n"
-        "• Request citizenship or open a ticket from the panels / welcome buttons\n\n"
-        "**Liderazgo · Leadership**\n"
-        "• `/decree` `/poll` `/treaty` `/nation edit` and more\n\n"
-        "**Staff / Admin**\n"
-        "• `/quote add|remove|list|post`\n"
-        "• `/castro settings` — change almost everything from one panel\n"
-        "• `/castro setchannel` `/castro setrole` `/castro panel` `/castro status` `/castro preview`"
-    )
+    title, description = HELP_PAGES[category]
+    em = embed(f"{i.flag} Castro · {title}", description.format(nation=i.name), i.primary)
+    footer = f"{i.name} · Help menu · Castro v{cfg.VERSION}"
     if i.motto:
-        em.set_footer(text=f"{i.motto} · Castro v{cfg.VERSION}")
-    else:
-        em.set_footer(text=f"Castro v{cfg.VERSION} · {i.name}")
+        footer = f"{i.motto} · {footer}"
+    em.set_footer(text=footer[:2048])
     return em
+
+
+class HelpView(discord.ui.View):
+    def __init__(self, owner_id: int):
+        super().__init__(timeout=300)
+        self.owner_id = owner_id
+        selector = discord.ui.Select(
+            placeholder="Choose a command category",
+            options=[
+                discord.SelectOption(label="Getting started", value="start", emoji="👋"),
+                discord.SelectOption(label="Community", value="community", emoji="🌎"),
+                discord.SelectOption(label="Government & diplomacy", value="government", emoji="🏛️"),
+                discord.SelectOption(label="Applications & support", value="support", emoji="🎫"),
+                discord.SelectOption(label="Staff & admins", value="staff", emoji="⚙️"),
+            ],
+        )
+        self.selector = selector
+        selector.callback = self.select_category
+        self.add_item(selector)
+
+    async def select_category(self, interaction: discord.Interaction) -> None:
+        if interaction.user.id != self.owner_id:
+            return await interaction.response.send_message(
+                "Only the person who opened this help menu can use it.", ephemeral=True
+            )
+        await interaction.response.edit_message(
+            embed=help_embed(interaction.guild_id, self.selector.values[0]),
+            view=self,
+        )
 
 
 class HubView(discord.ui.View):
@@ -48,7 +106,11 @@ class HubView(discord.ui.View):
 
     @discord.ui.button(label="Help", emoji="❓", style=discord.ButtonStyle.primary, custom_id="castro:hub:help")
     async def help(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await reply(interaction, embed=help_embed(interaction.guild_id))
+        await reply(
+            interaction,
+            embed=help_embed(interaction.guild_id),
+            view=HelpView(interaction.user.id),
+        )
 
     @discord.ui.button(label="Nation directory", style=discord.ButtonStyle.primary, custom_id="castro:hub:directory")
     async def directory(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -136,7 +198,11 @@ class Hub(commands.Cog):
 
     @app_commands.command(name="help", description="See what Castro can do")
     async def help_cmd(self, interaction: discord.Interaction):
-        await reply(interaction, embed=help_embed(interaction.guild_id))
+        await reply(
+            interaction,
+            embed=help_embed(interaction.guild_id),
+            view=HelpView(interaction.user.id),
+        )
 
     @commands.Cog.listener()
     async def on_member_join(self, member: discord.Member):
