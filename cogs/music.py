@@ -192,7 +192,6 @@ class Music(commands.Cog):
                 track.url,
                 executable=self.ffmpeg_executable(),
                 bitrate=128,
-                codec="libopus",
                 before_options=self.ffmpeg_before_options(track.http_headers),
                 options=FFMPEG_OPTS["options"],
             )
@@ -286,7 +285,6 @@ class Music(commands.Cog):
                 "sine=frequency=880:duration=5",
                 executable=self.ffmpeg_executable(),
                 bitrate=96,
-                codec="libopus",
                 before_options="-f lavfi -hide_banner -loglevel quiet",
                 options="-vn",
             )
